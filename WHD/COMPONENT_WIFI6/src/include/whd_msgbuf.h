@@ -411,6 +411,7 @@ struct whd_msgbuf
     struct whd_commonring **flowrings;
     void *ioctbuf;
     whd_buffer_t ioctl_queue;
+    cy_semaphore_t ioctl_queue_mutex;
     whd_buffer_t ioctl_buffer;
     uint32_t ioctl_cmd;
     uint8_t ifidx; // used for ioctl to disguish which interface

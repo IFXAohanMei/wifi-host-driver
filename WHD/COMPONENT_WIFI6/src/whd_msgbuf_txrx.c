@@ -314,9 +314,31 @@ whd_result_t whd_msgbuf_ioctl_dequeue(struct whd_driver *whd_driver)
     void *ret_ptr;
     int retval;
     uint8_t *ioctl_queue_buf = NULL;
+    whd_buffer_t ioctl_queue = NULL;
+    uint32_t ioctl_cmd = 0;
+    uint8_t ifidx = 0;
+    whd_result_t result;
 
-    /* Get the data length */
-    data_length = (uint32_t)(whd_buffer_get_current_piece_size(whd_driver, msgbuf->ioctl_queue) );
+    if (cy_rtos_get_semaphore(&msgbuf->ioctl_queue_mutex, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE) != WHD_SUCCESS)
+    {
+        WPRINT_WHD_ERROR( ("Failed to obtain mutex for ioctl queue access!\n") );
+        return WHD_SEMAPHORE_ERROR;
+    }
+
+    if (msgbuf->ioctl_queue == NULL)
+    {
+        (void)cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE);
+        return WHD_NO_PACKET_TO_SEND;
+    }
+
+    ioctl_queue = msgbuf->ioctl_queue;
+    ioctl_cmd = msgbuf->ioctl_cmd;
+    ifidx = msgbuf->ifidx;
+    msgbuf->ioctl_queue = NULL;
+
+    (void)cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE);
+
+    data_length = (uint32_t)(whd_buffer_get_current_piece_size(whd_driver, ioctl_queue) );
 
     commonring = msgbuf->commonrings[WHD_H2D_MSGRING_CONTROL_SUBMIT];
     whd_commonring_lock(commonring);
@@ -326,20 +348,24 @@ whd_result_t whd_msgbuf_ioctl_dequeue(struct whd_driver *whd_driver)
     {
         WPRINT_WHD_ERROR( ("Failed to reserve space in commonring\n") );
         whd_commonring_unlock(commonring);
-        CHECK_RETURN(whd_buffer_release(whd_driver, msgbuf->ioctl_queue, WHD_NETWORK_TX) );
-        msgbuf->ioctl_queue = NULL;
+        result = whd_buffer_release(whd_driver, ioctl_queue, WHD_NETWORK_TX);
+        if (result != WHD_SUCCESS)
+        {
+            WPRINT_WHD_ERROR( ("buffer release failed in %s at %d \n", __func__, __LINE__) );
+            return result;
+        }
         return WHD_UNFINISHED;
     }
 
     msgbuf->reqid++;
-    WPRINT_WHD_DEBUG( ("Interface Index is %d ret_ptr is 0x%lx cmd: %d \n", msgbuf->ifidx, (uint32_t)ret_ptr,
-                       (unsigned int)msgbuf->ioctl_cmd) );
+    WPRINT_WHD_DEBUG( ("Interface Index is %d ret_ptr is 0x%lx cmd: %d \n", ifidx, (uint32_t)ret_ptr,
+                       (unsigned int)ioctl_cmd) );
     request = (struct msgbuf_ioctl_req_hdr *)ret_ptr;
     request->msg.msgtype = MSGBUF_TYPE_IOCTLPTR_REQ;
-    request->msg.ifidx = (uint8_t)msgbuf->ifidx;
+    request->msg.ifidx = ifidx;
     request->msg.flags = 0;
     request->msg.request_ptr = htod32(WHD_IOCTL_REQ_PKTID);
-    request->cmd = htod32(msgbuf->ioctl_cmd);
+    request->cmd = htod32(ioctl_cmd);
     request->output_buf_len = htod16(data_length);
     request->trans_id = htod16(msgbuf->reqid);
     buf_len = MIN(data_length, WHD_MSGBUF_IOCTL_MAX_TX_SIZE);
@@ -347,16 +373,20 @@ whd_result_t whd_msgbuf_ioctl_dequeue(struct whd_driver *whd_driver)
     request->req_buf_addr.high_addr = htod32(msgbuf->ioctbuf_phys_hi);
     request->req_buf_addr.low_addr = htod32(msgbuf->ioctbuf_phys_lo);
 
-    if (msgbuf->ioctl_queue)
+    WHD_IOCTL_LOG_ADD(whd_driver, ioctl_cmd, ioctl_queue);
+
+    if (ioctl_queue)
     {
-        ioctl_queue_buf = whd_buffer_get_current_piece_data_pointer(whd_driver, (whd_buffer_t)msgbuf->ioctl_queue);
+        ioctl_queue_buf = whd_buffer_get_current_piece_data_pointer(whd_driver, ioctl_queue);
         whd_mem_memcpy(msgbuf->ioctbuf, ioctl_queue_buf, buf_len);
-        CHECK_RETURN(whd_buffer_release(whd_driver, msgbuf->ioctl_queue, WHD_NETWORK_TX) );
-        msgbuf->ioctl_queue = NULL;
+        result = whd_buffer_release(whd_driver, ioctl_queue, WHD_NETWORK_TX);
+        if (result != WHD_SUCCESS)
+        {
+            whd_commonring_write_cancel(commonring, 1);
+            whd_commonring_unlock(commonring);
+            WPRINT_WHD_ERROR( ("buffer release failed in %s at %d \n", __func__, __LINE__) );
+            return result;
     }
-    else
-    {
-        whd_mem_memset(msgbuf->ioctbuf, 0, buf_len);
     }
 
     retval = whd_commonring_write_complete(commonring);
@@ -407,12 +437,22 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
     whd_msgbuf_info_t *msgbuf_info = whd_driver->proto->pd;
     int retval;
     uint32_t retry = 0;
+    whd_buffer_t queued_ioctl = NULL;
+    whd_result_t result;
 
     /* Set send IOCTL buffer to ioctl_queue.
        Because we have ioctl_mutex, only one IOCTL buffer at one time. */
+    if (cy_rtos_get_semaphore(&msgbuf->ioctl_queue_mutex, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE) != WHD_SUCCESS)
+    {
+        WPRINT_WHD_ERROR( ("Failed to obtain mutex for ioctl queue access!\n") );
+        (void)whd_buffer_release(whd_driver, send_buffer_hnd, WHD_NETWORK_TX);
+        whd_msgbuf_ioctl_exit();
+        return WHD_SEMAPHORE_ERROR;
+    }
     msgbuf->ioctl_queue = send_buffer_hnd;
     msgbuf->ifidx = ifp->ifidx;
     msgbuf->ioctl_cmd = cmd;
+    (void)cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE);
 
     /* Make sure FW has atleast one IOCTL RX buffer to post the response */
     if (msgbuf->cur_ioctlrespbuf == 0)
@@ -444,6 +484,30 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
     if ((retry == WHD_IOCTL_NO_OF_RETRIES) && (retval != WHD_SUCCESS))
     {
         whd_driver->force_rx_read = WHD_FALSE;
+        if (cy_rtos_get_semaphore(&msgbuf->ioctl_queue_mutex, CY_RTOS_NEVER_TIMEOUT, WHD_FALSE) == WHD_SUCCESS)
+        {
+            if (msgbuf->ioctl_queue == send_buffer_hnd)
+            {
+                queued_ioctl = msgbuf->ioctl_queue;
+                msgbuf->ioctl_queue = NULL;
+            }
+            (void)cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE);
+        }
+        else
+        {
+            WPRINT_WHD_ERROR( ("Failed to obtain mutex for ioctl queue access!\n") );
+        }
+
+        if (queued_ioctl != NULL)
+        {
+            result = whd_buffer_release(whd_driver, queued_ioctl, WHD_NETWORK_TX);
+            if (result != WHD_SUCCESS)
+            {
+                WPRINT_WHD_ERROR( ("buffer release failed in %s at %d \n", __func__, __LINE__) );
+                whd_msgbuf_ioctl_exit();
+                return result;
+            }
+        }
         whd_msgbuf_ioctl_exit();
         return retval;
     }
@@ -2039,6 +2103,7 @@ static whd_result_t whd_msgbuf_attach(struct whd_driver *whd_driver)
     struct whd_commonring **flowrings = NULL;
     uint32_t address = 0, result = 0;
     uint32_t i = 0, count = 0;
+    whd_bool_t ioctl_queue_mutex_inited = WHD_FALSE;
 
     WPRINT_WHD_DEBUG( ("Msgbuf Attach Start \n") );
 
@@ -2062,12 +2127,23 @@ static whd_result_t whd_msgbuf_attach(struct whd_driver *whd_driver)
 
     msgbuf->drvr = whd_driver;
 
+    if (cy_rtos_init_semaphore(&msgbuf->ioctl_queue_mutex, 1, 0) != WHD_SUCCESS)
+    {
+        goto fail;
+    }
+    ioctl_queue_mutex_inited = WHD_TRUE;
+    if (cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE) != WHD_SUCCESS)
+    {
+        WPRINT_WHD_ERROR( ("Error setting semaphore in %s at %d \n", __func__, __LINE__) );
+        goto fail;
+    }
+
     result = whd_host_buffer_get(whd_driver, (whd_buffer_t )&(msgbuf->ioctl_buffer), WHD_NETWORK_TX,
                                      (uint16_t)WHD_MSGBUF_IOCTL_MAX_TX_SIZE, WHD_RX_BUF_TIMEOUT);
     if (result != WHD_SUCCESS)
     {
         WPRINT_WHD_ERROR( ("%s : Allocation Failed \n", __func__) );
-        return result;
+        goto fail;
     }
 
     msgbuf->ioctbuf = whd_buffer_get_current_piece_data_pointer(whd_driver, (whd_buffer_t)msgbuf->ioctl_buffer);
@@ -2166,6 +2242,8 @@ fail:
         if (msgbuf->flow_map)
             whd_mem_free(msgbuf->flow_map);
         msgbuf->flow_map = NULL;
+        if (ioctl_queue_mutex_inited == WHD_TRUE)
+            (void)cy_rtos_deinit_semaphore(&msgbuf->ioctl_queue_mutex);
         if (msgbuf->ioctbuf)
             whd_mem_free(msgbuf->ioctbuf);
         msgbuf->ioctbuf = NULL;

@@ -233,11 +233,9 @@ int8_t whd_thread_send_packets(whd_driver_t whd_driver)
     uint16_t local_id = 0;
     uint16_t prio_ring = 0;
 
-    /* Prefer to IOCTL Data than Tx Data */
-    if (whd_driver->msgbuf->ioctl_queue)
+    /* Prefer control path over data path. ioctl_queue ownership is checked under its own mutex. */
+    if (whd_msgbuf_ioctl_dequeue(whd_driver) == WHD_SUCCESS)
     {
-        WPRINT_WHD_DEBUG(("Wcd:> Sending pkt ioctl_queue - %p\n", whd_driver->msgbuf->ioctl_queue));
-        (void)whd_msgbuf_ioctl_dequeue(whd_driver);
         DELAYED_BUS_RELEASE_SCHEDULE(whd_driver, WHD_TRUE);
     }
 
