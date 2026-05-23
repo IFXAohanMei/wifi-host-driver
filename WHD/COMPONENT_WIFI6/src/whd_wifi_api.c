@@ -1742,10 +1742,12 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
     if ( ( ( (key_length > (uint8_t)WSEC_MAX_PSK_LEN) || (key_length < (uint8_t)WSEC_MIN_PSK_LEN) ) &&
            ( (auth_type == WHD_SECURITY_WPA_TKIP_PSK) || (auth_type == WHD_SECURITY_WPA_AES_PSK) ||
              (auth_type == WHD_SECURITY_WPA2_AES_PSK) || (auth_type == WHD_SECURITY_WPA2_AES_PSK_SHA256) ||
-             (auth_type == WHD_SECURITY_WPA2_TKIP_PSK) || (auth_type == WHD_SECURITY_WPA2_MIXED_PSK) ) ) ||
+             (auth_type == WHD_SECURITY_WPA2_TKIP_PSK) || (auth_type == WHD_SECURITY_WPA2_MIXED_PSK) ||
+             (auth_type == WHD_SECURITY_WPA2_MIXED_PSK_SHA256)) ) ||
          ( (key_length > (uint8_t)WSEC_MAX_SAE_PASSWORD_LEN) &&
            ( (auth_type == WHD_SECURITY_WPA3_SAE) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK) ||
-           (auth_type == WHD_SECURITY_WPA3_FBT) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_FBT)) ) )
+           (auth_type == WHD_SECURITY_WPA3_FBT) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_FBT) ||
+           (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_SHA256)) ) )
     {
         return WHD_INVALID_KEY;
     }
@@ -1844,6 +1846,7 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
         case WHD_SECURITY_WPA2_AES_PSK_SHA256:
         case WHD_SECURITY_WPA2_TKIP_PSK:
         case WHD_SECURITY_WPA2_MIXED_PSK:
+        case WHD_SECURITY_WPA2_MIXED_PSK_SHA256:
         case WHD_SECURITY_WPA2_WPA_AES_PSK:
         case WHD_SECURITY_WPA2_WPA_MIXED_PSK:
         case WHD_SECURITY_WPA2_FBT_PSK:
@@ -1855,9 +1858,10 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
 
         case WHD_SECURITY_WPA3_SAE:
         case WHD_SECURITY_WPA3_WPA2_PSK:
+        case WHD_SECURITY_WPA3_WPA2_PSK_SHA256:
         case WHD_SECURITY_WPA3_FBT:
         case WHD_SECURITY_WPA3_WPA2_PSK_FBT:
-            if (auth_type == WHD_SECURITY_WPA3_WPA2_PSK)
+            if (auth_type == WHD_SECURITY_WPA3_WPA2_PSK || auth_type == WHD_SECURITY_WPA3_WPA2_PSK_SHA256)
             {
                 CHECK_RETURN(whd_wifi_enable_sup_set_passphrase(ifp, security_key, key_length, auth_type) );
             }
@@ -1910,7 +1914,8 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
     CHECK_RETURN(whd_wifi_set_ioctl_value(ifp, WLC_SET_INFRA, ( (auth_type & IBSS_ENABLED) == 0 ) ? 1 : 0) );
 
     if ( (auth_type == WHD_SECURITY_WPA3_SAE) || auth_type == WHD_SECURITY_WPA3_FBT
-     || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_FBT))
+     || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_FBT)
+     || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_SHA256))
     {
         auth = WL_AUTH_SAE;
     }
@@ -1934,7 +1939,7 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
             auth_mfp = WL_MFP_REQUIRED;
         }
         else if ( (auth_type == WHD_SECURITY_WPA3_WPA2_PSK) || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_FBT)
-            || (auth_type & WPA2_SECURITY) )
+            || (auth_type == WHD_SECURITY_WPA3_WPA2_PSK_SHA256) || (auth_type & WPA2_SECURITY) )
         {
             auth_mfp = WL_MFP_CAPABLE;
         }
@@ -1993,11 +1998,13 @@ static whd_result_t whd_wifi_prepare_join(whd_interface_t ifp, whd_security_t au
             *wpa_auth = (uint32_t)WPA2_AUTH_PSK;
             break;
         case WHD_SECURITY_WPA2_AES_PSK_SHA256:
+        case WHD_SECURITY_WPA2_MIXED_PSK_SHA256:
             *wpa_auth = (uint32_t)WPA2_AUTH_PSK_SHA256;
             break;
 
         case WHD_SECURITY_WPA3_SAE:
         case WHD_SECURITY_WPA3_WPA2_PSK:
+        case WHD_SECURITY_WPA3_WPA2_PSK_SHA256:
             *wpa_auth = (uint32_t)WPA3_AUTH_SAE_PSK;
             break;
         case WHD_SECURITY_WPA3_FBT:
