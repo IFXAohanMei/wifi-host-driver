@@ -299,6 +299,7 @@ typedef enum
     WHD_SECURITY_WPA2_AES_PSK_SHA256 = (WPA2_SECURITY | SHA256_1X | AES_ENABLED),                      /**< WPA2 PSK SHA256 Security with AES                     */
     WHD_SECURITY_WPA2_TKIP_PSK    = (WPA2_SECURITY | TKIP_ENABLED),                                    /**< WPA2 PSK Security with TKIP                           */
     WHD_SECURITY_WPA2_MIXED_PSK   = (WPA2_SECURITY | AES_ENABLED | TKIP_ENABLED),                      /**< WPA2 PSK Security with AES & TKIP                     */
+    WHD_SECURITY_WPA2_MIXED_PSK_SHA256   = (WPA2_SECURITY | AES_ENABLED | TKIP_ENABLED | SHA256_1X),   /**< WPA2 PSK SHA256 Security with AES & TKIP                     */
     WHD_SECURITY_WPA2_FBT_PSK     = (WPA2_SECURITY | AES_ENABLED | FBT_ENABLED),                       /**< WPA2 FBT PSK Security with AES & TKIP */
     WHD_SECURITY_WPA3_SAE         = (WPA3_SECURITY | AES_ENABLED),                                     /**< WPA3 Security with AES */
     WHD_SECURITY_WPA3_FBT          = (WPA3_SECURITY | AES_ENABLED | FBT_ENABLED),                      /**< WPA3 Security with FBT                                */
@@ -306,6 +307,8 @@ typedef enum
     WHD_SECURITY_WPA2_WPA_AES_PSK  = (WPA2_SECURITY | WPA_SECURITY | AES_ENABLED),                     /**< WPA2 WPA PSK Security with AES                        */
     WHD_SECURITY_WPA2_WPA_MIXED_PSK = (WPA2_SECURITY | WPA_SECURITY | AES_ENABLED | TKIP_ENABLED),    /**< WPA2 WPA PSK Security with AES & TKIP                 */
     WHD_SECURITY_WPA3_WPA2_PSK    = (WPA3_SECURITY | WPA2_SECURITY | AES_ENABLED),                     /**< WPA3 WPA2 PSK Security with AES */
+    WHD_SECURITY_WPA3_WPA2_PSK_SHA256    = (WPA3_SECURITY | WPA2_SECURITY | AES_ENABLED | SHA256_1X),  /**< WPA3 WPA2 PSK SHA256 Security with AES */
+    WHD_SECURITY_WPA3_WPA2_PSK_FBT_SHA256 = (WPA3_SECURITY | WPA2_SECURITY | AES_ENABLED | SHA256_1X | FBT_ENABLED),  /**< WPA3 WPA2 PSK SHA256 Security with AES &FBT */
 
     WHD_SECURITY_WPA_TKIP_ENT     = (ENTERPRISE_ENABLED | WPA_SECURITY | TKIP_ENABLED),                /**< WPA Enterprise Security with TKIP                     */
     WHD_SECURITY_WPA_AES_ENT      = (ENTERPRISE_ENABLED | WPA_SECURITY | AES_ENABLED),                 /**< WPA Enterprise Security with AES                      */
