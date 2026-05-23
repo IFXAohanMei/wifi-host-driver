@@ -179,6 +179,8 @@ typedef struct whd_msgbuf_info
     /* IOCTL variables*/
     cy_semaphore_t ioctl_mutex;
     whd_buffer_t ioctl_response;
+    whd_bool_t ioctl_waiting_response;
+    whd_bool_t ioctl_response_ready;
     cy_semaphore_t ioctl_sleep;
     uint8_t ioctl_response_status;
     uint32_t ioctl_response_length;

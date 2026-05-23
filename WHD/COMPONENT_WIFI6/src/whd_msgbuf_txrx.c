@@ -441,6 +441,12 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
     msgbuf->ioctl_queue = send_buffer_hnd;
     msgbuf->ifidx = ifp->ifidx;
     msgbuf->ioctl_cmd = cmd;
+    msgbuf_info->ioctl_response = NULL;
+    msgbuf_info->ioctl_response_pktid = 0;
+    msgbuf_info->ioctl_response_length = 0;
+    msgbuf_info->ioctl_response_status = 0;
+    msgbuf_info->ioctl_waiting_response = WHD_TRUE;
+    msgbuf_info->ioctl_response_ready = WHD_FALSE;
     (void)cy_rtos_set_semaphore(&msgbuf->ioctl_queue_mutex, WHD_FALSE);
 
     /* Make sure FW has atleast one IOCTL RX buffer to post the response */
@@ -465,8 +471,11 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
         }
         else
         {
-            whd_driver->force_rx_read = WHD_FALSE;
-            break;
+            if (msgbuf_info->ioctl_response_ready == WHD_TRUE)
+            {
+                whd_driver->force_rx_read = WHD_FALSE;
+                break;
+            }
         }
     } while(retry < WHD_IOCTL_NO_OF_RETRIES);
 
@@ -497,6 +506,8 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
                 return result;
             }
         }
+        msgbuf_info->ioctl_waiting_response = WHD_FALSE;
+        msgbuf_info->ioctl_response_ready = WHD_FALSE;
         whd_msgbuf_ioctl_exit();
         return retval;
     }
@@ -507,6 +518,8 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
     {
         if (!msgbuf_info->ioctl_response)
         {
+            msgbuf_info->ioctl_waiting_response = WHD_FALSE;
+            msgbuf_info->ioctl_response_ready = WHD_FALSE;
             whd_msgbuf_ioctl_exit();
             return WHD_BADARG;
         }
@@ -523,6 +536,8 @@ static int whd_msgbuf_send_ioctl(whd_interface_t ifp, uint32_t cmd, whd_buffer_t
     }
 
     msgbuf_info->ioctl_response = NULL;
+    msgbuf_info->ioctl_waiting_response = WHD_FALSE;
+    msgbuf_info->ioctl_response_ready = WHD_FALSE;
 
     /* Check whether the IOCTL response indicates it failed. */
     if (msgbuf_info->ioctl_response_status != WHD_SUCCESS)
@@ -753,10 +768,29 @@ whd_msgbuf_process_ioctl_complete(whd_driver_t whd_driver, struct whd_msgbuf *ms
 
         if(msgbuf->reqid == ioctl_resp->trans_id)
         {
-            /* Wake the thread which sent the IOCTL/IOVAR so that it will resume */
-            result = cy_rtos_set_semaphore(&msgbuf_info->ioctl_sleep, WHD_FALSE);
-            if (result != WHD_SUCCESS)
-                 WPRINT_WHD_ERROR( ("Error setting semaphore in %s at %d \n", __func__, __LINE__) );
+            if (msgbuf_info->ioctl_waiting_response == WHD_TRUE)
+            {
+                msgbuf_info->ioctl_response_ready = WHD_TRUE;
+                /* Wake the thread which sent the IOCTL/IOVAR so that it will resume */
+                result = cy_rtos_set_semaphore(&msgbuf_info->ioctl_sleep, WHD_FALSE);
+                if (result != WHD_SUCCESS)
+                     WPRINT_WHD_ERROR( ("Error setting semaphore in %s at %d \n", __func__, __LINE__) );
+            }
+            else
+            {
+                /* Late response after timeout: release response buffer */
+                msgbuf_info->ioctl_response =
+                        whd_msgbuf_get_pktid(whd_driver, msgbuf->rx_pktids, msgbuf_info->ioctl_response_pktid);
+                if(msgbuf_info->ioctl_response != NULL)
+                {
+                    result = whd_buffer_release(whd_driver, msgbuf_info->ioctl_response, WHD_NETWORK_RX);
+                    if (result != WHD_SUCCESS)
+                    {
+                        WPRINT_WHD_ERROR( ("buffer release failed in %s at %d \n", __func__, __LINE__) );
+                        return;
+                    }
+                }
+            }
         }
         else
         {
@@ -2072,6 +2106,7 @@ static void whd_msgbuf_detach(struct whd_driver *whd_driver)
         msgbuf = (struct whd_msgbuf *)whd_driver->msgbuf;
 
         whd_flowring_detach(msgbuf->flow);
+        (void)cy_rtos_deinit_semaphore(&msgbuf->ioctl_queue_mutex);
         whd_mem_free(msgbuf->flow_map);
         whd_buffer_release(whd_driver, msgbuf->ioctl_buffer, WHD_NETWORK_TX);
         msgbuf->ioctbuf = NULL;
@@ -2279,6 +2314,12 @@ whd_result_t whd_msgbuf_info_init(whd_driver_t whd_driver)
     {
         return WHD_MALLOC_FAILURE;
     }
+    msgbuf_info->ioctl_response = NULL;
+    msgbuf_info->ioctl_waiting_response = WHD_FALSE;
+    msgbuf_info->ioctl_response_ready = WHD_FALSE;
+    msgbuf_info->ioctl_response_status = 0;
+    msgbuf_info->ioctl_response_length = 0;
+    msgbuf_info->ioctl_response_pktid = 0;
 
     /* Create the mutex protecting the packet send queue */
     if (cy_rtos_init_semaphore(&msgbuf_info->ioctl_mutex, 1, 0) != WHD_SUCCESS)
